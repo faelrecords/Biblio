@@ -1,0 +1,30 @@
+name: Verificar Supabase
+
+on:
+  schedule:
+    - cron: '17 12 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/supabase-keepalive.yml'
+
+permissions: {}
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Consultar configurações do Biblio
+        run: |
+          set -euo pipefail
+          response="$(mktemp)"
+          trap 'rm -f "$response"' EXIT
+          curl --fail --silent --show-error --location \
+            --retry 3 --retry-delay 5 --retry-all-errors \
+            --connect-timeout 10 --max-time 30 \
+            --output "$response" \
+            'https://xpwejczbdwjdvgjmxzsg.supabase.co/functions/v1/api/settings'
+          python3 -c 'import json, sys; data=json.load(open(sys.argv[1])); assert isinstance(data, dict) and data.get("id") == 1, "Resposta inesperada da API"' "$response"
+          echo "Consulta ao banco concluída."
