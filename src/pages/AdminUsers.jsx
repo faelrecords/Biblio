@@ -12,7 +12,7 @@ export default function AdminUsers() {
   const [err, setErr] = useState('');
   const [showCreated, setShowCreated] = useState(null);
   const [noticeUser, setNoticeUser] = useState(null);
-  const [notice, setNotice] = useState({ message: '', send_bitrix: true });
+  const [notice, setNotice] = useState({ message: '' });
   const [noticeErr, setNoticeErr] = useState('');
   const [noticeResult, setNoticeResult] = useState(null);
   const [noticeLoading, setNoticeLoading] = useState(false);
@@ -69,7 +69,7 @@ export default function AdminUsers() {
 
   function openNotice(user) {
     setNoticeUser(user);
-    setNotice({ message: '', send_bitrix: !!me?.is_super });
+    setNotice({ message: '' });
     setNoticeErr('');
     setNoticeResult(null);
   }
@@ -78,19 +78,11 @@ export default function AdminUsers() {
     setNoticeErr('');
     setNoticeLoading(true);
     try {
-      const result = await api.post('/notifications/send-user', {
+      await api.post('/notifications/send-user', {
         user_id: noticeUser.id,
-        message: notice.message,
-        send_bitrix: !!me?.is_super && notice.send_bitrix
+        message: notice.message
       });
-      const bitrix = result.bitrix_delivery;
-      if (bitrix?.status === 'sent') {
-        setNoticeResult({ type: 'success', message: 'Aviso enviado no Biblio e no chat do Bitrix24.' });
-      } else if (bitrix?.status === 'failed') {
-        setNoticeResult({ type: 'error', message: `Aviso enviado no Biblio, mas falhou no Bitrix24: ${bitrix.error}` });
-      } else {
-        setNoticeResult({ type: 'success', message: 'Aviso enviado no Biblio.' });
-      }
+      setNoticeResult({ type: 'success', message: 'Aviso enviado no Biblio.' });
       setNoticeUser(null);
     } catch (e) {
       setNoticeErr(e.message);
@@ -316,24 +308,6 @@ export default function AdminUsers() {
                   placeholder="Digite a mensagem..."
                 />
               </div>
-              {me?.is_super && (
-                <div className="field">
-                  <div className="automation-option-row">
-                    <div>
-                      <label style={{ margin: 0 }}>Enviar no Bitrix?</label>
-                      <div className="hint">{notice.send_bitrix ? 'Sim — Biblio + Bitrix' : 'Não — somente Biblio'}</div>
-                    </div>
-                    <label className="toggle-switch" title={notice.send_bitrix ? 'Desativar envio no Bitrix' : 'Ativar envio no Bitrix'}>
-                      <input
-                        type="checkbox"
-                        checked={notice.send_bitrix}
-                        onChange={e => setNotice({ ...notice, send_bitrix: e.target.checked })}
-                      />
-                      <span className="track"></span>
-                    </label>
-                  </div>
-                </div>
-              )}
               <div className="modal-actions" style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 20 }}>
                 <button className="btn ghost" onClick={() => setNoticeUser(null)}>Cancelar</button>
                 <button className="btn accent" onClick={sendNotice} disabled={noticeLoading || !notice.message.trim()}>

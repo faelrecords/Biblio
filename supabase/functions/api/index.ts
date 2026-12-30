@@ -5,9 +5,7 @@ const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '
 const JWT_SECRET = Deno.env.get('JWT_SECRET') || '';
 const ADMIN_SETUP_TOKEN = Deno.env.get('ADMIN_SETUP_TOKEN') || '';
 const CRON_SECRET = Deno.env.get('CRON_SECRET') || '';
-const BITRIX24_WEBHOOK_URL = Deno.env.get('BITRIX24_WEBHOOK_URL') || '';
 const APP_NOTIFICATION_TITLE = '⚠️ Aviso da Biblioteca ⚠️';
-const BITRIX_NOTIFICATION_TITLE = '[b][color=#FF0000]⚠️ Aviso da Biblioteca ⚠️[/color][/b]';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false }
@@ -463,56 +461,12 @@ async function createNotification(input: Record<string, unknown>) {
   return data;
 }
 
-async function callBitrix(method: string, params: Record<string, unknown>) {
-  if (!BITRIX24_WEBHOOK_URL) throw new Error('webhook do Bitrix24 não configurado');
-  const endpoint = `${BITRIX24_WEBHOOK_URL.replace(/\/+$/, '')}/${method}.json`;
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Accept': 'application/json',
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(params),
-    signal: AbortSignal.timeout(10000)
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || payload?.error) {
-    throw new Error(payload?.error_description || payload?.error || `Bitrix24 respondeu ${response.status}`);
-  }
-  return payload?.result;
-}
-
-async function sendBitrixUserNotification(user: Record<string, unknown>, message: string, senderName: string) {
-  const email = String(user.email || '').trim();
-  if (!email) throw new Error('usuário sem email para localizar no Bitrix24');
-
-  const matches = await callBitrix('user.get', {
-    filter: { EMAIL: email, ACTIVE: true }
-  });
-  const exactMatches = (Array.isArray(matches) ? matches : []).filter(
-    item => String(item?.EMAIL || '').trim().toLowerCase() === email.toLowerCase()
-  );
-  if (exactMatches.length === 0) throw new Error('usuário não encontrado no Bitrix24 pelo email');
-  if (exactMatches.length > 1) throw new Error('mais de um usuário encontrado no Bitrix24 pelo email');
-
-  const bitrixUserId = String(exactMatches[0].ID || '').trim();
-  if (!bitrixUserId) throw new Error('usuário do Bitrix24 sem identificador');
-  const messageId = await callBitrix('im.message.add', {
-    DIALOG_ID: bitrixUserId,
-    MESSAGE: `${BITRIX_NOTIFICATION_TITLE}\n[color=#FF0000][b]Enviado por:[/b][/color] ${senderName}\n\n${message}`,
-    SYSTEM: 'N',
-    URL_PREVIEW: 'N'
-  });
-  return { status: 'sent', user_id: bitrixUserId, message_id: messageId };
-}
-
 const AUTOMATION_DEFAULTS = [
   {
     key: 'builtin:due_soon',
     name: 'Empréstimo a expirar',
     trigger: 'loan_due_soon',
     enabled: true,
-    send_bitrix: true,
     days_before: 1,
     title: APP_NOTIFICATION_TITLE,
     sender_name: 'Sistema',
@@ -523,7 +477,6 @@ const AUTOMATION_DEFAULTS = [
     name: 'Livro liberado para o próximo da fila',
     trigger: 'waitlist_release',
     enabled: true,
-    send_bitrix: true,
     days_before: null,
     title: APP_NOTIFICATION_TITLE,
     sender_name: 'Sistema',
@@ -547,7 +500,6 @@ function cleanAutomation(input: Record<string, unknown>, base: Record<string, un
     name,
     trigger,
     enabled: typeof input.enabled === 'boolean' ? input.enabled : base.enabled !== false,
-    send_bitrix: typeof input.send_bitrix === 'boolean' ? input.send_bitrix : base.send_bitrix !== false,
     days_before: daysBefore,
     title: APP_NOTIFICATION_TITLE,
     sender_name: senderName,
@@ -663,19 +615,6 @@ async function dispatchAutomation(automation: Record<string, any>, context: Reco
     recipient_role: 'user',
     recipient_user_id: context.user.id
   });
-  if (automation.send_bitrix !== false) {
-    try {
-      await sendBitrixUserNotification(context.user, message, senderName);
-    } catch (error) {
-      await createNotification({
-        type: 'automation_bitrix_failed',
-        title: 'Falha em automação no Bitrix24',
-        message: `${automation.name} para ${context.user.name || 'usuário'}: ${error instanceof Error ? error.message : 'erro desconhecido'}`,
-        book_id: context.book.id,
-        user_id: context.user.id
-      });
-    }
-  }
   return true;
 }
 
@@ -1018,10 +957,6 @@ async function runReminders() {
     }
     if (hoursUntil < 0 && !loan.overdue_notified) {
       const enriched = await enrichLoan(loan);
-      if (queue.length > 0 && !queue[0].hold_until) {
-        const book = await findBook(loan.book_id);
-        if (book) await activateFirstWaitlistHold(book, queue[0], 'Livro liberado para o primeiro da fila');
-      }
       await createNotification({
         type: 'reader_overdue',
         title: 'Empréstimo atrasado',
@@ -1052,6 +987,11 @@ async function runReminders() {
   dbError(waitError);
   for (const item of waits || []) {
     if (new Date(item.hold_until) >= now) continue;
+    // Livro ainda emprestado: a reserva não valeu, então a pessoa mantém o lugar na fila.
+    if (await activeLoanForBook(item.book_id)) {
+      await supabase.from('waitlist').update({ hold_until: null }).eq('id', item.id);
+      continue;
+    }
     await supabase.from('waitlist').update({ expired: true }).eq('id', item.id);
     const next = (await waitlistForBook(item.book_id))[0];
     if (!next) continue;
@@ -1965,18 +1905,7 @@ async function handle(req: Request) {
       recipient_role: 'user',
       recipient_user_id: userId
     });
-    let bitrixDelivery: Record<string, unknown> = { status: 'skipped' };
-    if (auth.is_super && input.send_bitrix !== false) {
-      try {
-        bitrixDelivery = await sendBitrixUserNotification(user, renderedMessage, senderName);
-      } catch (error) {
-        bitrixDelivery = {
-          status: 'failed',
-          error: error instanceof Error ? error.message : 'falha ao enviar para o Bitrix24'
-        };
-      }
-    }
-    return json(req, { ...notification, bitrix_delivery: bitrixDelivery });
+    return json(req, notification);
   }
   if (method === 'POST' && path === '/notifications/send-all') {
     const auth = await requireAdmin(req);

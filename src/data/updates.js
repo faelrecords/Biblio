@@ -1,5 +1,16 @@
 export const updates = [
   {
+    version: 'v1.6.33',
+    date: '2026-12-30',
+    title: 'Fila de espera corrigida e fim do Bitrix24',
+    summary: 'A fila agora só avança quando o livro é devolvido, e os avisos passam a ficar somente no Biblio.',
+    items: [
+      'Quem está na fila não recebe mais aviso de livro disponível enquanto ele ainda está emprestado.',
+      'Um empréstimo atrasado não faz mais ninguém perder o lugar na fila.',
+      'O envio de avisos e automações para o Bitrix24 foi removido.'
+    ]
+  },
+  {
     version: 'v1.6.32',
     date: '2026-11-09',
     title: 'Log focado em ações relevantes',
