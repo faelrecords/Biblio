@@ -920,6 +920,15 @@ async function activateFirstWaitlistHold(book: Record<string, unknown>, waitlist
   });
 }
 
+async function isCronAuthorized(req: Request) {
+  const secret = req.headers.get('x-cron-secret') || '';
+  if (!secret) return false;
+  if (CRON_SECRET && secret === CRON_SECRET) return true;
+  const { data, error } = await supabase.rpc('verify_cron_secret', { candidate: secret });
+  if (error) console.error('cron secret check failure', error);
+  return data === true;
+}
+
 async function runReminders() {
   const now = new Date();
   const dueAutomations = (await listAutomations(true)).filter(item => item.trigger === 'loan_due_soon');
@@ -2014,7 +2023,7 @@ async function handle(req: Request) {
   }
 
   if (method === 'POST' && path === '/cron/reminders') {
-    if (!CRON_SECRET || req.headers.get('x-cron-secret') !== CRON_SECRET) throw new HttpError(403, 'cron negado');
+    if (!await isCronAuthorized(req)) throw new HttpError(403, 'cron negado');
     await runReminders();
     return json(req, { ok: true });
   }

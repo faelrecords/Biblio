@@ -1,5 +1,14 @@
 export const updates = [
   {
+    version: 'v1.6.34',
+    date: '2026-12-30',
+    title: 'Lembretes automáticos mais estáveis',
+    summary: 'A verificação de prazos e da fila passou a ser agendada no próprio banco de dados.',
+    items: [
+      'A verificação roda a cada 30 minutos e não é mais desligada por falta de atividade no repositório.'
+    ]
+  },
+  {
     version: 'v1.6.33',
     date: '2026-12-30',
     title: 'Fila de espera corrigida e fim do Bitrix24',
